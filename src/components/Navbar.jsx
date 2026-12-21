@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { Shield, Plus, Moon, Sun, LayoutDashboard, Layers, FileCheck, BarChart3, Eraser } from 'lucide-react'
 import { checkHealth } from '../api/client'
@@ -27,11 +28,22 @@ export default function Navbar() {
   const { pathname } = useLocation()
   const navigate = useNavigate()
 
+  // Cross-fade the whole page as one image, so every element changes together
+  const toggleTheme = () => {
+    const apply = () => flushSync(() => setDark((d) => !d))
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!document.startViewTransition || calm) return apply()
+    const root = document.documentElement
+    root.classList.add('theme-switching')
+    document.startViewTransition(apply).finished.finally(() => root.classList.remove('theme-switching'))
+  }
+
   useLayoutEffect(() => {
     document.documentElement.classList.toggle('dark', dark)
     try { localStorage.setItem('ps-theme', dark ? 'dark' : 'light') } catch { /* ignore */ }
   }, [dark])
 
+  // Slide the highlight under the active link
   useLayoutEffect(() => {
     const move = () => {
       const el = navRef.current?.querySelector('[aria-current="page"]')
@@ -91,7 +103,7 @@ export default function Navbar() {
             role="switch"
             aria-checked={dark}
             aria-label="Dark mode"
-            onClick={() => setDark(!dark)}
+            onClick={toggleTheme}
             className="relative h-9 w-16 shrink-0 rounded-full border-2 border-violet-600 bg-slate-100 dark:bg-slate-800 cursor-pointer"
           >
             <span className={`absolute left-0.5 top-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-violet-600 text-white transition-transform duration-300 ${dark ? 'translate-x-7' : ''}`}>

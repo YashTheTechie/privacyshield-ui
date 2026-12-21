@@ -6,15 +6,60 @@ import RiskBadge from '../components/RiskBadge'
 import { redactAndExportPdf } from '../api/client'
 
 const PATTERNS = [
+  { category: 'CARD', regex: /\b(?:\d[ -]*?){13,16}\b/g },
   { category: 'EMAIL', regex: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g },
+  { category: 'UPI', regex: /\b[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}(?!\.[a-zA-Z])\b/g },
+  { category: 'IFSC', regex: /\b[A-Z]{4}0[A-Z0-9]{6}\b/g },
   { category: 'PHONE', regex: /(?:\+91[-\s]?)?[6-9]\d{9}\b/g },
   { category: 'PAN', regex: /\b[A-Z]{5}\d{4}[A-Z]\b/g },
-  { category: 'AADHAAR', regex: /\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g },
+  { category: 'AADHAAR', regex: /(?<!\d[\s-]?)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?![\s-]?\d)/g },
 ]
 const TILES = [['EMAIL', 'Emails', Mail], ['PHONE', 'Phones', Phone], ['PAN', 'PAN', CreditCard], ['AADHAAR', 'Aadhaar', Fingerprint]]
 const CARD = 'rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-lg shadow-violet-950/5'
 const INPUT = 'rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500'
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const passesLuhn = (candidate) => {
+  const digits = candidate.replace(/\D/g, '')
+  if (digits.length < 13 || digits.length > 19) return false
+  let sum = 0
+  let alt = false
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let n = Number(digits[i])
+    if (alt) {
+      n *= 2
+      if (n > 9) n -= 9
+    }
+    sum += n
+    alt = !alt
+  }
+  return sum % 10 === 0
+}
+
+const maskPartial = (category, value) => {
+  if (!value || !value.trim()) return '[REDACTED]'
+  if (category === 'EMAIL' || category === 'UPI') {
+    const at = value.indexOf('@')
+    if (at <= 1) return `X***${at >= 0 ? value.slice(at) : ''}`
+    return `${value[0]}***${value.slice(at)}`
+  }
+  if (category === 'PHONE') {
+    const digits = value.replace(/\D/g, '')
+    return digits.length < 4 ? 'XXXXXX' : `XXXXXX${digits.slice(-4)}`
+  }
+  if (category === 'AADHAAR') {
+    const digits = value.replace(/\D/g, '')
+    return digits.length < 4 ? 'XXXX XXXX XXXX' : `XXXX XXXX ${digits.slice(-4)}`
+  }
+  if (category === 'CARD') {
+    const digits = value.replace(/\D/g, '')
+    return digits.length < 4 ? 'XXXX XXXX XXXX XXXX' : `XXXX XXXX XXXX ${digits.slice(-4)}`
+  }
+  if (category === 'PAN' || category === 'IFSC') {
+    return value.length < 4 ? 'XXXXXX****' : `XXXXXX${value.slice(-4)}`
+  }
+  return '[REDACTED]'
+}
 
 export default function WorkspacePage() {
   const { state } = useLocation()
@@ -40,6 +85,8 @@ export default function WorkspacePage() {
     const found = new Map()
     const scan = (category, re) => {
       for (const [value] of text.matchAll(re)) {
+        if (category === 'CARD' && !passesLuhn(value)) continue
+        if (category === 'UPI' && /\.[a-zA-Z]{2,}$/.test(value)) continue
         const key = `${category}:${category === 'KEYWORD' ? value.toLowerCase() : value}`
         found.set(key, { key, category, value })
       }
@@ -51,14 +98,20 @@ export default function WorkspacePage() {
 
   const active = findings.filter((f) => !off[f.key])
   const count = (c) => findings.filter((f) => f.category === c).length
-  const risk = count('AADHAAR') || count('PAN') ? 'HIGH' : findings.length >= 2 ? 'MEDIUM' : 'LOW'
+  const risk = count('AADHAAR') || count('PAN') || count('CARD') ? 'HIGH' : findings.length >= 2 ? 'MEDIUM' : 'LOW'
+
+  const getReplacement = (f) => {
+    if (format === 'PARTIAL') return maskPartial(f.category, f.value)
+    if (format === 'CATEGORY') return `[${f.category}]`
+    return '[REDACTED]'
+  }
 
   const redacted = [...active]
     .sort((a, b) => b.value.length - a.value.length)
     .reduce(
       (out, f) => out.replace(
         new RegExp(escapeRegExp(f.value), f.category === 'KEYWORD' ? 'gi' : 'g'),
-        format === 'CATEGORY' ? `[${f.category}]` : '[REDACTED]'
+        getReplacement(f)
       ),
       text
     )
@@ -82,6 +135,8 @@ export default function WorkspacePage() {
     try {
       const target = mode === 'file' ? files[0] : new File([text], 'pasted-document.txt', { type: 'text/plain' })
       const res = await redactAndExportPdf(target, format, keywords)
+      const verifiedSafe = res.headers?.['x-verified-safe'] === 'true'
+      const leakedCount = Number(res.headers?.['x-leaked-count'] || 0)
       const name = `redacted_${target.name.replace(/\.[^.]+$/, '')}.pdf`
       const file = new File([res.data], name, { type: 'application/pdf' })
       const url = URL.createObjectURL(file)
@@ -92,7 +147,12 @@ export default function WorkspacePage() {
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      setLastExport({ file, originalValues: mode === 'text' ? active.map((f) => f.value) : keywords })
+      setLastExport({
+        file,
+        originalValues: mode === 'text' ? active.map((f) => f.value) : keywords,
+        verifiedSafe,
+        leakedCount,
+      })
     } catch (err) {
       setError(err.response?.data?.message || 'Failed to export redacted PDF. Make sure the Spring Boot server is running on port 9090.')
     } finally {
@@ -140,6 +200,7 @@ export default function WorkspacePage() {
         <select aria-label="Redaction format" value={format} onChange={(e) => setFormat(e.target.value)} className={INPUT}>
           <option value="CATEGORY">Category tags</option>
           <option value="REDACTED">Uniform [REDACTED]</option>
+          <option value="PARTIAL">Partial mask (XXXX XXXX 1234)</option>
         </select>
         <input value={input} type="text" onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addKeyword()} placeholder="Custom keyword, e.g. Mumbai" className={`${INPUT} flex-1 min-w-48`} />
         <button type="button" onClick={addKeyword} className="inline-flex items-center gap-1 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white cursor-pointer">
@@ -194,20 +255,25 @@ export default function WorkspacePage() {
             {mode === 'file'
               ? files[0] ? `Ready to sanitize ${files[0].name}` : 'Upload a file to begin.'
               : redacted
-                ? redacted.split(/(\[(?:EMAIL|PHONE|PAN|AADHAAR|KEYWORD|REDACTED)\])/).map((part, i) =>
-                    i % 2 ? <mark key={i} className="rounded bg-violet-600 px-1.5 py-0.5 font-bold text-slate-950 dark:text-slate-100">{part}</mark> : part
+                ? redacted.split(/(\[(?:EMAIL|PHONE|PAN|AADHAAR|CARD|UPI|IFSC|KEYWORD|REDACTED)\]|XXXX XXXX XXXX \d{4}|XXXX XXXX \d{4}|XXXXXX\w{4}|[A-Za-z0-9]\*\*\*@[^\s]+)/).map((part, i) =>
+                    i % 2 ? <mark key={i} className="rounded bg-violet-600 px-1.5 py-0.5 font-bold text-white">{part}</mark> : part
                   )
                 : 'Your redacted preview appears here.'}
           </div>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <button type="button" disabled={!canExport || loading} onClick={exportPdf} className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-500 disabled:opacity-40 cursor-pointer">
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
               {loading ? 'Generating PDF' : 'Download clean PDF'}
             </button>
             {lastExport && (
-              <button type="button" onClick={() => navigate('/verify', { state: lastExport })} className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-semibold text-slate-950 dark:text-slate-100 cursor-pointer">
-                <ShieldCheck className="w-4 h-4" /> Verify this PDF
-              </button>
+              <>
+                <span className={`rounded-full px-3 py-1 text-xs font-bold ${lastExport.verifiedSafe ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white'}`}>
+                  {lastExport.verifiedSafe ? 'VERIFIED SAFE • 0 LEAKS' : `${lastExport.leakedCount} POTENTIAL LEAK(S)`}
+                </span>
+                <button type="button" onClick={() => navigate('/verify', { state: lastExport })} className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-semibold text-emerald-950 cursor-pointer">
+                  <ShieldCheck className="w-4 h-4" /> Verify this PDF
+                </button>
+              </>
             )}
           </div>
         </section>

@@ -1,9 +1,45 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Any leftover indigo (Manual Editor) matches the violet accent */
 @theme {
-  --animate-rise: rise .45s ease-out both;
-  @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+  --color-indigo-600: var(--color-violet-600);
+  --color-indigo-700: var(--color-violet-700);
 }
 
-body { @apply bg-slate-50 text-slate-900 transition-colors duration-300 dark:bg-slate-950 dark:text-slate-100; }
+@layer base {
+  html { scroll-behavior: smooth; scrollbar-gutter: stable; }
+  body { @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100; }
+}
+
+/* Buttons: soft hover lift and press */
+button, main label {
+  transition: background-color .25s, border-color .25s, color .25s, box-shadow .25s,
+    opacity .25s, translate .25s cubic-bezier(.22,1,.36,1), scale .15s;
+}
+main button:hover:not(:disabled) { translate: 0 -1px; }
+button:active:not(:disabled) { scale: .96; }
+
+/* Page sections enter one after another */
+.page > div > * { animation: rise .55s cubic-bezier(.22,1,.36,1) backwards; }
+.page > div > :nth-child(2) { animation-delay: .07s; }
+.page > div > :nth-child(3) { animation-delay: .14s; }
+.page > div > :nth-child(n+4) { animation-delay: .21s; }
+
+/* New list items, table rows, alerts and chips appear gently */
+main li, main tbody tr, main [role="alert"], main mark {
+  animation: rise .35s cubic-bezier(.22,1,.36,1) backwards;
+}
+
+@keyframes rise { from { opacity: 0; translate: 0 14px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* Light / dark cross-fade */
+.theme-switching * { transition: none !important; }
+::view-transition-old(root), ::view-transition-new(root) {
+  animation-duration: .45s;
+  animation-timing-function: ease-in-out;
+}

@@ -16,11 +16,29 @@ export const redactAndExportPdf = (file, format = 'REDACTED', customKeywords = [
   return api.post('/api/pdf/redact-export', formData, { responseType: 'blob' })
 }
 
+export const detectBoxes = (file, customKeywords = []) => {
+  const formData = new FormData()
+  formData.append('file', file)
+  customKeywords.forEach((kw) => {
+    if (kw.trim()) formData.append('customKeywords', kw.trim())
+  })
+  return api.post('/api/pdf/detect-boxes', formData)
+}
+
 export const manualRedact = (file, boxes = []) => {
   const formData = new FormData()
   formData.append('file', file)
   formData.append('boxes', JSON.stringify(boxes))
   return api.post('/api/pdf/manual-redact', formData, { responseType: 'blob' })
+}
+
+export const downloadCertificate = (fileName, boxCount, sha256) => {
+  const params = new URLSearchParams({
+    fileName,
+    boxCount: String(boxCount),
+    sha256,
+  })
+  return api.post('/api/pdf/certificate', params, { responseType: 'blob' })
 }
 
 export const verifyRedaction = (file, originalValues = []) => {

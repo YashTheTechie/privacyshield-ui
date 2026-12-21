@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { Shield, Plus, Moon, Sun, LayoutDashboard, Layers, FileCheck, BarChart3 } from 'lucide-react'
+import { Shield, Plus, Moon, Sun, LayoutDashboard, Layers, FileCheck, BarChart3, Eraser } from 'lucide-react'
 import { checkHealth } from '../api/client'
 
 const LINKS = [
   ['/', 'Workspace', LayoutDashboard],
+  ['/manual', 'Manual Editor', Eraser],
   ['/batch', 'Batch Scan', Layers],
   ['/verify', 'Verify PDF', FileCheck],
   ['/reports', 'Reports', BarChart3],
@@ -31,7 +32,6 @@ export default function Navbar() {
     try { localStorage.setItem('ps-theme', dark ? 'dark' : 'light') } catch { /* ignore */ }
   }, [dark])
 
-  // Slide the highlight under the active link
   useLayoutEffect(() => {
     const move = () => {
       const el = navRef.current?.querySelector('[aria-current="page"]')

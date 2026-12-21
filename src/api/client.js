@@ -16,6 +16,13 @@ export const redactAndExportPdf = (file, format = 'REDACTED', customKeywords = [
   return api.post('/api/pdf/redact-export', formData, { responseType: 'blob' })
 }
 
+export const manualRedact = (file, boxes = []) => {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('boxes', JSON.stringify(boxes))
+  return api.post('/api/pdf/manual-redact', formData, { responseType: 'blob' })
+}
+
 export const verifyRedaction = (file, originalValues = []) => {
   const formData = new FormData()
   formData.append('file', file)

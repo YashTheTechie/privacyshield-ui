@@ -1,0 +1,9 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --animate-rise: rise .45s ease-out both;
+  @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+}
+
+body { @apply bg-slate-50 text-slate-900 transition-colors duration-300 dark:bg-slate-950 dark:text-slate-100; }

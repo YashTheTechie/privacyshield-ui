@@ -1,0 +1,38 @@
+import axios from 'axios'
+
+const api = axios.create({
+  baseURL: 'http://localhost:9090',
+})
+
+export const checkHealth = () => api.get('/api/reports/summary')
+
+export const redactAndExportPdf = (file, format = 'REDACTED', customKeywords = []) => {
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('format', format)
+  customKeywords.forEach((kw) => {
+    if (kw.trim()) formData.append('customKeywords', kw.trim())
+  })
+  return api.post('/api/pdf/redact-export', formData, { responseType: 'blob' })
+}
+
+export const verifyRedaction = (file, originalValues = []) => {
+  const formData = new FormData()
+  formData.append('file', file)
+  originalValues.forEach((val) => {
+    if (val.trim()) formData.append('originalValues', val.trim())
+  })
+  return api.post('/api/pdf/verify-redaction', formData)
+}
+
+export const batchScan = (files) => {
+  const formData = new FormData()
+  Array.from(files).forEach((f) => formData.append('files', f))
+  return api.post('/api/pdf/batch-scan', formData)
+}
+
+export const getSummary = () => api.get('/api/reports/summary')
+export const getScans = () => api.get('/api/reports/scans')
+export const getAuditLogs = () => api.get('/api/reports/audit-logs')
+
+export default api

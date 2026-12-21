@@ -1,0 +1,217 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { FileDown, Copy, Check, ShieldCheck, Plus, X, Loader2, AlertCircle, Mail, Phone, CreditCard, Fingerprint } from 'lucide-react'
+import FileDropzone from '../components/FileDropzone'
+import RiskBadge from '../components/RiskBadge'
+import { redactAndExportPdf } from '../api/client'
+
+const PATTERNS = [
+  { category: 'EMAIL', regex: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g },
+  { category: 'PHONE', regex: /(?:\+91[-\s]?)?[6-9]\d{9}\b/g },
+  { category: 'PAN', regex: /\b[A-Z]{5}\d{4}[A-Z]\b/g },
+  { category: 'AADHAAR', regex: /\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g },
+]
+const TILES = [['EMAIL', 'Emails', Mail], ['PHONE', 'Phones', Phone], ['PAN', 'PAN', CreditCard], ['AADHAAR', 'Aadhaar', Fingerprint]]
+const CARD = 'rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-lg shadow-violet-950/5'
+const INPUT = 'rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500'
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+export default function WorkspacePage() {
+  const { state } = useLocation()
+  const navigate = useNavigate()
+  const [mode, setMode] = useState('text')
+  const [text, setText] = useState('')
+  const [files, setFiles] = useState([])
+  const [format, setFormat] = useState('CATEGORY')
+  const [input, setInput] = useState('')
+  const [keywords, setKeywords] = useState([])
+  const [off, setOff] = useState({}) // unticked findings
+  const [copied, setCopied] = useState(false)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [lastExport, setLastExport] = useState(null)
+
+  useEffect(() => {
+    if (!state?.reset) return
+    setText(''); setFiles([]); setKeywords([]); setInput(''); setOff({}); setError(''); setLastExport(null)
+  }, [state?.reset])
+
+  const findings = useMemo(() => {
+    const found = new Map()
+    const scan = (category, re) => {
+      for (const [value] of text.matchAll(re)) {
+        const key = `${category}:${category === 'KEYWORD' ? value.toLowerCase() : value}`
+        found.set(key, { key, category, value })
+      }
+    }
+    PATTERNS.forEach((p) => scan(p.category, p.regex))
+    keywords.forEach((k) => scan('KEYWORD', new RegExp(escapeRegExp(k), 'gi')))
+    return [...found.values()]
+  }, [text, keywords])
+
+  const active = findings.filter((f) => !off[f.key])
+  const count = (c) => findings.filter((f) => f.category === c).length
+  const risk = count('AADHAAR') || count('PAN') ? 'HIGH' : findings.length >= 2 ? 'MEDIUM' : 'LOW'
+
+  const redacted = [...active]
+    .sort((a, b) => b.value.length - a.value.length)
+    .reduce(
+      (out, f) => out.replace(
+        new RegExp(escapeRegExp(f.value), f.category === 'KEYWORD' ? 'gi' : 'g'),
+        format === 'CATEGORY' ? `[${f.category}]` : '[REDACTED]'
+      ),
+      text
+    )
+
+  const addKeyword = () => {
+    const kw = input.trim()
+    if (!kw) return
+    if (!keywords.some((k) => k.toLowerCase() === kw.toLowerCase())) setKeywords([...keywords, kw])
+    setInput('')
+  }
+
+  const copy = async () => {
+    await navigator.clipboard.writeText(redacted)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1800)
+  }
+
+  const exportPdf = async () => {
+    setError('')
+    setLoading(true)
+    try {
+      const target = mode === 'file' ? files[0] : new File([text], 'pasted-document.txt', { type: 'text/plain' })
+      const res = await redactAndExportPdf(target, format, keywords)
+      const name = `redacted_${target.name.replace(/\.[^.]+$/, '')}.pdf`
+      const file = new File([res.data], name, { type: 'application/pdf' })
+      const url = URL.createObjectURL(file)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = name
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      setLastExport({ file, originalValues: mode === 'text' ? active.map((f) => f.value) : keywords })
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to export redacted PDF. Make sure the Spring Boot server is running on port 9090.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const canExport = mode === 'file' ? files.length > 0 : text.trim().length > 0
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-extrabold text-slate-900 dark:text-slate-100">Redaction Workspace</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Find sensitive data, black it out, and export a clean PDF.</p>
+        </div>
+        {mode === 'text' && text.trim() && <RiskBadge level={risk} />}
+      </div>
+
+      {mode === 'text' && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {TILES.map(([key, label, Icon]) => {
+            const n = count(key)
+            return (
+              <div key={key} className={`flex items-center justify-between rounded-2xl border p-4 transition-colors ${n ? 'border-violet-500 bg-violet-50 dark:bg-violet-950' : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'}`}>
+                <div>
+                  <p className="text-3xl font-extrabold text-slate-950 dark:text-slate-100">{n}</p>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">{label}</p>
+                </div>
+                <Icon className={`w-7 h-7 ${n ? 'text-slate-950 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'}`} />
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <div className={`${CARD} flex flex-wrap items-center gap-3`}>
+        <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
+          {[['text', 'Paste text'], ['file', 'Upload file']].map(([id, label]) => (
+            <button key={id} type="button" onClick={() => setMode(id)} className={`rounded-lg px-4 py-1.5 text-sm font-semibold cursor-pointer ${mode === id ? 'bg-violet-600 text-white' : 'text-slate-500 dark:text-slate-400'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <select aria-label="Redaction format" value={format} onChange={(e) => setFormat(e.target.value)} className={INPUT}>
+          <option value="CATEGORY">Category tags</option>
+          <option value="REDACTED">Uniform [REDACTED]</option>
+        </select>
+        <input value={input} type="text" onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && addKeyword()} placeholder="Custom keyword, e.g. Mumbai" className={`${INPUT} flex-1 min-w-48`} />
+        <button type="button" onClick={addKeyword} className="inline-flex items-center gap-1 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white cursor-pointer">
+          <Plus className="w-4 h-4" /> Add
+        </button>
+        {keywords.map((kw) => (
+          <button key={kw} type="button" aria-label={`Remove ${kw}`} onClick={() => setKeywords(keywords.filter((k) => k !== kw))} className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-800 cursor-pointer">
+            {kw} <X className="w-3 h-3" />
+          </button>
+        ))}
+      </div>
+
+      {error && (
+        <p role="alert" className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <AlertCircle className="w-4 h-4" /> {error}
+        </p>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <section className={`${CARD} space-y-3`}>
+          <h2 className="font-bold text-slate-900 dark:text-slate-100">Original</h2>
+          {mode === 'text' ? (
+            <>
+              <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste text with emails, phone numbers, PAN or Aadhaar" className={`${INPUT} w-full font-mono`} />
+              <ul className="max-h-56 overflow-y-auto space-y-1.5">
+                {findings.map((f) => (
+                  <li key={f.key}>
+                    <label className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-sm cursor-pointer ${off[f.key] ? 'border-slate-200 dark:border-slate-700 text-slate-400' : 'border-violet-200 bg-violet-50 text-slate-900 dark:text-slate-100'}`}>
+                      <input type="checkbox" checked={!off[f.key]} onChange={() => setOff({ ...off, [f.key]: !off[f.key] })} />
+                      <span className="flex-1 truncate font-mono">{f.value}</span>
+                      <span className="text-xs font-semibold">{f.category}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <FileDropzone files={files} onFilesSelected={(s) => setFiles(s.slice(0, 1))} onRemoveFile={() => setFiles([])} label="Drop a PDF or TXT file to redact" />
+          )}
+        </section>
+
+        <section className="flex flex-col gap-3 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="font-bold text-slate-900 dark:text-slate-100">Redacted</h2>
+            {mode === 'text' && redacted && (
+              <button type="button" onClick={copy} className="inline-flex items-center gap-1.5 text-sm text-slate-500 dark:text-slate-400 hover:text-violet-600 cursor-pointer">
+                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />} {copied ? 'Copied' : 'Copy text'}
+              </button>
+            )}
+          </div>
+          <div className="flex-1 min-h-64 max-h-[480px] overflow-y-auto whitespace-pre-wrap break-words font-mono text-sm leading-8 text-slate-800 dark:text-slate-100">
+            {mode === 'file'
+              ? files[0] ? `Ready to sanitize ${files[0].name}` : 'Upload a file to begin.'
+              : redacted
+                ? redacted.split(/(\[(?:EMAIL|PHONE|PAN|AADHAAR|KEYWORD|REDACTED)\])/).map((part, i) =>
+                    i % 2 ? <mark key={i} className="rounded bg-violet-600 px-1.5 py-0.5 font-bold text-slate-950 dark:text-slate-100">{part}</mark> : part
+                  )
+                : 'Your redacted preview appears here.'}
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button type="button" disabled={!canExport || loading} onClick={exportPdf} className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white hover:bg-violet-500 disabled:opacity-40 cursor-pointer">
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
+              {loading ? 'Generating PDF' : 'Download clean PDF'}
+            </button>
+            {lastExport && (
+              <button type="button" onClick={() => navigate('/verify', { state: lastExport })} className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 px-5 py-3 text-sm font-semibold text-slate-950 dark:text-slate-100 cursor-pointer">
+                <ShieldCheck className="w-4 h-4" /> Verify this PDF
+              </button>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}

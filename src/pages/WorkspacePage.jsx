@@ -14,8 +14,22 @@ const PATTERNS = [
   { category: 'PHONE', regex: /(?:\+91[-\s]?)?[6-9]\d{9}\b/g },
   { category: 'PAN', regex: /\b[A-Z]{5}\d{4}[A-Z]\b/g },
   { category: 'AADHAAR', regex: /(?<!\d[\s-]?)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?![\s-]?\d)/g },
+  {
+    category: 'NAME',
+    group: 1,
+    regex: /\b(?:Mr|Mrs|Ms|Miss|Dr|Prof|Shri|Smt)\.?[ \t]+([A-Z][a-z]+(?:[ \t]+[A-Z]\.?)*(?:[ \t]+[A-Z][a-z]+){0,2})\b/g,
+  },
+  {
+    category: 'NAME',
+    group: 1,
+    regex: /\b(?:full[ \t]+name|name|patient(?:[ \t]+name)?|applicant(?:[ \t]+name)?|employee(?:[ \t]+name)?|customer(?:[ \t]+name)?|holder|s\/o|d\/o|w\/o|c\/o)[ \t]*[:\-][ \t]*([A-Z][a-zA-Z]+(?:[ \t]+[A-Z][a-zA-Z.]+){0,2})/gi,
+  },
 ]
-const ALL_CATEGORIES = ['EMAIL', 'PHONE', 'PAN', 'AADHAAR', 'CARD', 'UPI', 'IFSC', 'KEYWORD']
+const NAME_STOP_WORDS = new Set([
+  'email', 'phone', 'mobile', 'address', 'date', 'signature',
+  'na', 'not', 'none', 'null', 'unknown', 'pan', 'aadhaar',
+])
+const ALL_CATEGORIES = ['EMAIL', 'PHONE', 'PAN', 'AADHAAR', 'CARD', 'UPI', 'IFSC', 'NAME', 'KEYWORD']
 const TILES = [['EMAIL', 'Emails', Mail], ['PHONE', 'Phones', Phone], ['PAN', 'PAN', CreditCard], ['AADHAAR', 'Aadhaar', Fingerprint]]
 const INPUT = 'rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500'
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -43,6 +57,13 @@ const maskPartial = (category, value) => {
     const at = value.indexOf('@')
     if (at <= 1) return `X***${at >= 0 ? value.slice(at) : ''}`
     return `${value[0]}***${value.slice(at)}`
+  }
+  if (category === 'NAME') {
+    return value
+      .trim()
+      .split(/\s+/)
+      .map((part) => (part.length <= 1 ? `${part}*` : `${part[0]}***`))
+      .join(' ')
   }
   const digits = value.replace(/\D/g, '')
   if (category === 'PHONE') return digits.length < 4 ? 'XXXXXX' : `XXXXXX${digits.slice(-4)}`
@@ -96,15 +117,18 @@ export default function WorkspacePage() {
 
   const findings = useMemo(() => {
     const found = new Map()
-    const scan = (category, re) => {
-      for (const [value] of text.matchAll(re)) {
+    const scan = (category, re, groupIndex = 0) => {
+      for (const match of text.matchAll(re)) {
+        const value = (match[groupIndex] ?? match[0]).trim()
+        if (!value) continue
         if (category === 'CARD' && !passesLuhn(value)) continue
         if (category === 'UPI' && /\.[a-zA-Z]{2,}$/.test(value)) continue
+        if (category === 'NAME' && NAME_STOP_WORDS.has(value.toLowerCase())) continue
         const key = `${category}:${category === 'KEYWORD' ? value.toLowerCase() : value}`
         found.set(key, { key, category, value })
       }
     }
-    PATTERNS.forEach((p) => scan(p.category, p.regex))
+    PATTERNS.forEach((p) => scan(p.category, p.regex, p.group ?? 0))
     keywords.forEach((k) => scan('KEYWORD', new RegExp(escapeRegExp(k), 'gi')))
     return [...found.values()]
   }, [text, keywords])
@@ -285,7 +309,7 @@ export default function WorkspacePage() {
           <h2 className="font-bold">Original</h2>
           {mode === 'text' ? (
             <>
-              <textarea aria-label="Original text" rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste text with emails, phone numbers, PAN or Aadhaar" className={`${INPUT} w-full font-mono`} />
+              <textarea aria-label="Original text" rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste text with names, emails, phone numbers, PAN or Aadhaar" className={`${INPUT} w-full font-mono`} />
               <ul className="max-h-56 overflow-y-auto space-y-1.5">
                 {findings.map((f) => (
                   <li key={f.key}>
@@ -316,7 +340,7 @@ export default function WorkspacePage() {
             {mode === 'file'
               ? files[0] ? `Ready to sanitize ${files[0].name}` : 'Upload a file to begin.'
               : redacted
-                ? redacted.split(/(\[(?:EMAIL|PHONE|PAN|AADHAAR|CARD|UPI|IFSC|KEYWORD|REDACTED)\]|XXXX XXXX XXXX \d{4}|XXXX XXXX \d{4}|XXXXXX\w{4}|[A-Za-z0-9]\*\*\*@[^\s]+)/).map((part, i) =>
+                ? redacted.split(/(\[(?:EMAIL|PHONE|PAN|AADHAAR|CARD|UPI|IFSC|NAME|KEYWORD|REDACTED)\]|XXXX XXXX XXXX \d{4}|XXXX XXXX \d{4}|XXXXXX\w{4}|[A-Za-z0-9]\*\*\*@[^\s]+)/).map((part, i) =>
                     i % 2 ? <mark key={i} className="rounded bg-violet-600 px-1.5 py-0.5 font-bold text-white">{part}</mark> : part
                   )
                 : 'Your redacted preview appears here.'}

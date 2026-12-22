@@ -3,7 +3,39 @@ import {
   Upload, Undo2, Trash2, Download, ChevronLeft, ChevronRight,
   Loader2, Image as ImageIcon, Sparkles, ZoomIn, ZoomOut, ShieldCheck, FileImage, X
 } from 'lucide-react'
+import { Page, ErrorBox, card, button, muted } from '../components/ui'
 import { detectBoxes, downloadCertificate, manualRedact } from '../api/client'
+
+const ACCEPT = '.pdf,image/png,image/jpeg'
+const SECONDARY = 'inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer'
+const ICON = 'rounded-lg p-1.5 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40 cursor-pointer'
+const GROUP = 'inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1 text-xs font-semibold'
+
+const baseName = (name) => name.replace(/\.[^.]+$/, '')
+
+const save = (href, name) => {
+  const a = document.createElement('a')
+  a.href = href
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+}
+
+const saveBlob = (blob, name) => {
+  const url = URL.createObjectURL(blob)
+  save(url, name)
+  URL.revokeObjectURL(url)
+}
+
+// Topmost box on this page that contains the point (0 to 1 coordinates)
+const hitTest = (list, page, x, y) => {
+  for (let i = list.length - 1; i >= 0; i--) {
+    const b = list[i]
+    if (b.page === page && x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height) return i
+  }
+  return -1
+}
 
 export default function ManualEditorPage() {
   const canvasRef = useRef(null)
@@ -33,46 +65,32 @@ export default function ManualEditorPage() {
 
     for (const b of boxes) {
       if (b.page !== page) continue
-      const bx = b.x * canvas.width
-      const by = b.y * canvas.height
-      const bw = b.width * canvas.width
-      const bh = b.height * canvas.height
-
-      if (b.enabled) {
-        ctx.setLineDash([])
-        ctx.fillStyle = '#000000'
-        ctx.fillRect(bx, by, bw, bh)
-        if (b.source === 'AUTO' || b.label) {
-          ctx.strokeStyle = '#7c3aed'
-          ctx.lineWidth = 1.5
-          ctx.strokeRect(bx, by, bw, bh)
-        }
-      } else {
-        ctx.save()
-        ctx.fillStyle = 'rgba(124, 58, 237, 0.14)'
-        ctx.fillRect(bx, by, bw, bh)
-        ctx.setLineDash([6, 4])
-        ctx.strokeStyle = '#7c3aed'
-        ctx.lineWidth = 2
-        ctx.strokeRect(bx, by, bw, bh)
-        ctx.restore()
-      }
+      const rect = [b.x * canvas.width, b.y * canvas.height, b.width * canvas.width, b.height * canvas.height]
+      ctx.save()
+      ctx.fillStyle = b.enabled ? '#000000' : 'rgba(124, 58, 237, 0.14)'
+      ctx.fillRect(...rect)
+      ctx.setLineDash(b.enabled ? [] : [6, 4])
+      ctx.strokeStyle = '#7c3aed'
+      ctx.lineWidth = b.enabled ? 1.5 : 2
+      ctx.strokeRect(...rect)
+      ctx.restore()
     }
 
     const d = drawingRef.current
     if (d) {
-      const rx = Math.min(d.startX, d.curX)
-      const ry = Math.min(d.startY, d.curY)
-      const rw = Math.abs(d.curX - d.startX)
-      const rh = Math.abs(d.curY - d.startY)
+      const rect = [Math.min(d.startX, d.curX), Math.min(d.startY, d.curY), Math.abs(d.curX - d.startX), Math.abs(d.curY - d.startY)]
       ctx.setLineDash([])
       ctx.fillStyle = 'rgba(0, 0, 0, 0.78)'
-      ctx.fillRect(rx, ry, rw, rh)
+      ctx.fillRect(...rect)
       ctx.strokeStyle = '#7c3aed'
       ctx.lineWidth = 2
-      ctx.strokeRect(rx, ry, rw, rh)
+      ctx.strokeRect(...rect)
     }
   }
+
+  // Image onload callbacks run later, so they must call the latest redraw
+  const redrawRef = useRef(redraw)
+  redrawRef.current = redraw
 
   useEffect(() => {
     redraw()
@@ -87,9 +105,6 @@ export default function ManualEditorPage() {
     try {
       const pdfPage = await pdfDoc.getPage(pageIndex + 1)
       const viewport = pdfPage.getViewport({ scale: 1.5 })
-      canvas.width = viewport.width
-      canvas.height = viewport.height
-
       const temp = document.createElement('canvas')
       temp.width = viewport.width
       temp.height = viewport.height
@@ -98,8 +113,10 @@ export default function ManualEditorPage() {
       await new Promise((resolve) => {
         const img = new Image()
         img.onload = () => {
+          canvas.width = temp.width
+          canvas.height = temp.height
           baseImageRef.current = img
-          redraw()
+          redrawRef.current()
           resolve()
         }
         img.src = temp.toDataURL('image/png')
@@ -110,9 +127,7 @@ export default function ManualEditorPage() {
   }
 
   const handleToggleType = (label, checked) => {
-    setBoxes((prev) =>
-      prev.map((b) => (b.label === label ? { ...b, enabled: checked } : b))
-    )
+    setBoxes((prev) => prev.map((b) => (b.label === label ? { ...b, enabled: checked } : b)))
   }
 
   const handleToggleAll = (checked) => {
@@ -126,9 +141,7 @@ export default function ManualEditorPage() {
   const handleUndo = () => {
     setBoxes((prev) => {
       for (let i = prev.length - 1; i >= 0; i--) {
-        if (prev[i].page === page) {
-          return [...prev.slice(0, i), ...prev.slice(i + 1)]
-        }
+        if (prev[i].page === page) return [...prev.slice(0, i), ...prev.slice(i + 1)]
       }
       return prev
     })
@@ -162,13 +175,20 @@ export default function ManualEditorPage() {
   const handleFileChange = async (e) => {
     const selected = e.target.files?.[0]
     if (!selected) return
+    e.target.value = '' // allows choosing the same file again
 
     setError('')
     setLastCert(null)
     setFile(selected)
     setBoxes([])
     setPage(0)
+    setTotalPages(1)
     setZoom(1)
+
+    // Drop the previous document so it can't appear under the new file name
+    pdfDocRef.current = null
+    baseImageRef.current = null
+    if (canvasRef.current) canvasRef.current.width = 0
 
     const isPdf = selected.type === 'application/pdf' || selected.name.toLowerCase().endsWith('.pdf')
     if (isPdf) {
@@ -188,8 +208,6 @@ export default function ManualEditorPage() {
         setLoading(false)
       }
     } else {
-      pdfDocRef.current = null
-      setTotalPages(1)
       const url = URL.createObjectURL(selected)
       const img = new Image()
       img.onload = () => {
@@ -198,7 +216,7 @@ export default function ManualEditorPage() {
         canvas.width = img.width
         canvas.height = img.height
         baseImageRef.current = img
-        redraw()
+        redrawRef.current()
         URL.revokeObjectURL(url)
       }
       img.onerror = () => setError('Unsupported image format. Please upload PNG or JPG.')
@@ -207,28 +225,26 @@ export default function ManualEditorPage() {
   }
 
   const handleAutoDetect = async () => {
-    if (!file) {
-      setError('Upload a PNG, JPG, or PDF first.')
-      return
-    }
     setError('')
     setDetecting(true)
     try {
       const res = await detectBoxes(file)
-      const rawDetected = Array.isArray(res.data) ? res.data : []
-      if (rawDetected.length === 0) {
+      const found = Array.isArray(res.data) ? res.data : []
+      if (!found.length) {
         setError('No PII patterns found automatically. Draw boxes manually below.')
-      } else {
-        const now = Date.now()
-        const normalized = rawDetected.map((b, i) => ({
+        return
+      }
+      const now = Date.now()
+      setBoxes((prev) => [
+        ...prev,
+        ...found.map((b, i) => ({
           ...b,
           id: `auto-${b.page ?? 0}-${i}-${now}`,
           label: b.label || 'AUTO',
           source: 'AUTO',
           enabled: true,
-        }))
-        setBoxes((prev) => [...prev, ...normalized])
-      }
+        })),
+      ])
     } catch {
       setError('Auto-detect failed. Check that the Spring Boot backend is running on port 9090.')
     } finally {
@@ -264,11 +280,9 @@ export default function ManualEditorPage() {
     const d = drawingRef.current
     if (!d) return
     drawingRef.current = null
-    canvasRef.current.releasePointerCapture(e.pointerId)
-
     const canvas = canvasRef.current
-    const rx = Math.min(d.startX, d.curX)
-    const ry = Math.min(d.startY, d.curY)
+    canvas.releasePointerCapture(e.pointerId)
+
     const rw = Math.abs(d.curX - d.startX)
     const rh = Math.abs(d.curY - d.startY)
 
@@ -278,8 +292,8 @@ export default function ManualEditorPage() {
         {
           id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           page,
-          x: rx / canvas.width,
-          y: ry / canvas.height,
+          x: Math.min(d.startX, d.curX) / canvas.width,
+          y: Math.min(d.startY, d.curY) / canvas.height,
           width: rw / canvas.width,
           height: rh / canvas.height,
           label: 'MANUAL',
@@ -288,85 +302,44 @@ export default function ManualEditorPage() {
         },
       ])
     } else {
-      // Single click inside an existing box toggles redaction on/off
-      const nx = d.curX / canvas.width
-      const ny = d.curY / canvas.height
-      setBoxes((prev) => {
-        for (let i = prev.length - 1; i >= 0; i--) {
-          const b = prev[i]
-          if (b.page === page && nx >= b.x && nx <= b.x + b.width && ny >= b.y && ny <= b.y + b.height) {
-            return prev.map((item, idx) =>
-              idx === i ? { ...item, enabled: !item.enabled } : item
-            )
-          }
-        }
-        return prev
-      })
-      redraw()
+      // A single click inside a box turns its redaction on or off
+      const i = hitTest(boxes, page, d.curX / canvas.width, d.curY / canvas.height)
+      if (i === -1) redraw()
+      else setBoxes((prev) => prev.map((b, n) => (n === i ? { ...b, enabled: !b.enabled } : b)))
     }
   }
 
-  // Right-click permanently removes a box
+  // Right-click removes a box
   const handleContextMenu = (e) => {
     if (!baseImageRef.current) return
     const canvas = canvasRef.current
     const p = getCoords(e)
-    const nx = p.x / canvas.width
-    const ny = p.y / canvas.height
-
-    const hitIndex = (() => {
-      for (let i = boxes.length - 1; i >= 0; i--) {
-        const b = boxes[i]
-        if (b.page === page && nx >= b.x && nx <= b.x + b.width && ny >= b.y && ny <= b.y + b.height) {
-          return i
-        }
-      }
-      return -1
-    })()
-
-    if (hitIndex !== -1) {
-      e.preventDefault()
-      setBoxes((prev) => [...prev.slice(0, hitIndex), ...prev.slice(hitIndex + 1)])
-    }
+    const i = hitTest(boxes, page, p.x / canvas.width, p.y / canvas.height)
+    if (i === -1) return
+    e.preventDefault()
+    handleDeleteBox(boxes[i].id)
   }
 
   const handleExportPdf = async () => {
-    if (!file) return setError('Upload a photo or PDF first.')
     const activeBoxes = boxes
       .filter((b) => b.enabled)
-      .map(({ page, x, y, width, height, label }) => ({
-        page,
-        x,
-        y,
-        width,
-        height,
-        label,
-      }))
-
-    if (activeBoxes.length === 0) {
-      return setError('Select at least one redaction box (click a dashed box or enable a field type above).')
-    }
+      .map(({ page, x, y, width, height, label }) => ({ page, x, y, width, height, label }))
 
     setError('')
     setExporting(true)
     try {
       const res = await manualRedact(file, activeBoxes)
       const sha256 = res.headers?.['x-output-sha256'] || ''
-      const boxCount = Number(res.headers?.['x-boxes-applied'] || activeBoxes.length)
-      const verifiedSafe = res.headers?.['x-verified-safe'] === 'true'
-      const leakedCount = Number(res.headers?.['x-leaked-count'] || 0)
       if (sha256) {
-        setLastCert({ fileName: file.name, boxCount, sha256, verifiedSafe, leakedCount })
+        setLastCert({
+          fileName: file.name,
+          sha256,
+          boxCount: Number(res.headers?.['x-boxes-applied'] || activeBoxes.length),
+          verifiedSafe: res.headers?.['x-verified-safe'] === 'true',
+          leakedCount: Number(res.headers?.['x-leaked-count'] || 0),
+        })
       }
-
-      const url = URL.createObjectURL(res.data)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `redacted_${file.name.replace(/\.[^.]+$/, '')}.pdf`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      URL.revokeObjectURL(url)
+      saveBlob(res.data, `redacted_${baseName(file.name)}.pdf`)
     } catch {
       setError('Redaction failed. Make sure the Spring Boot backend is running on port 9090.')
     } finally {
@@ -379,285 +352,143 @@ export default function ManualEditorPage() {
     const baseImage = baseImageRef.current
     if (!canvas || !baseImage || !file) return
 
-    // Render onto a clean offscreen canvas so deselected dashed outlines are not exported
-    const exportCanvas = document.createElement('canvas')
-    exportCanvas.width = canvas.width
-    exportCanvas.height = canvas.height
-    const ctx = exportCanvas.getContext('2d')
-    ctx.drawImage(baseImage, 0, 0, exportCanvas.width, exportCanvas.height)
+    // A clean offscreen canvas keeps the dashed outlines out of the export
+    const out = document.createElement('canvas')
+    out.width = canvas.width
+    out.height = canvas.height
+    const ctx = out.getContext('2d')
+    ctx.drawImage(baseImage, 0, 0, out.width, out.height)
     ctx.fillStyle = '#000000'
     for (const b of boxes) {
       if (b.page !== page || !b.enabled) continue
-      ctx.fillRect(
-        b.x * exportCanvas.width,
-        b.y * exportCanvas.height,
-        b.width * exportCanvas.width,
-        b.height * exportCanvas.height
-      )
+      ctx.fillRect(b.x * out.width, b.y * out.height, b.width * out.width, b.height * out.height)
     }
-
-    const url = exportCanvas.toDataURL('image/png')
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `redacted_${file.name.replace(/\.[^.]+$/, '')}_p${page + 1}.png`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
+    save(out.toDataURL('image/png'), `redacted_${baseName(file.name)}_p${page + 1}.png`)
   }
 
   const handleCertificate = async () => {
     if (!lastCert) return
-    const res = await downloadCertificate(lastCert.fileName, lastCert.boxCount, lastCert.sha256)
-    const url = URL.createObjectURL(res.data)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `certificate_${lastCert.fileName.replace(/\.[^.]+$/, '')}.pdf`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
+    try {
+      const res = await downloadCertificate(lastCert.fileName, lastCert.boxCount, lastCert.sha256)
+      saveBlob(res.data, `certificate_${baseName(lastCert.fileName)}.pdf`)
+    } catch {
+      setError('Could not download the certificate. Please try again.')
+    }
   }
 
   const pageBoxCount = boxes.filter((b) => b.page === page).length
   const activeBoxCount = boxes.filter((b) => b.enabled).length
   const labels = [...new Set(boxes.map((b) => b.label))]
   const allSelected = boxes.length > 0 && activeBoxCount === boxes.length
+  const safe = lastCert?.verifiedSafe
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
-          Manual Photo &amp; PDF Editor
-        </h1>
-        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Auto-detect PII or drag to draw black boxes. Click any box to toggle redaction on/off, or click its × icon to remove it. Metadata is stripped automatically on export.
-        </p>
-      </div>
-
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-sm">
-        <label className="inline-flex items-center gap-2 rounded-xl bg-violet-600 hover:bg-violet-700 px-3.5 py-2 text-sm font-semibold text-white cursor-pointer transition-colors">
-          <Upload className="w-4 h-4" />
-          Upload
-          <input type="file" accept=".pdf,image/png,image/jpeg" onChange={handleFileChange} className="hidden" />
+    <Page title="Manual Photo & PDF Editor" text="Drag to draw a box, or auto-detect. Click a box to turn it on or off, and use × to remove it.">
+      <div className={`${card} !p-3 flex flex-wrap items-center gap-2`}>
+        <label className={button}>
+          <Upload className="w-4 h-4" /> Upload
+          <input type="file" accept={ACCEPT} onChange={handleFileChange} className="sr-only" />
         </label>
 
         {file && (
-          <button
-            type="button"
-            disabled={detecting}
-            onClick={handleAutoDetect}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50 cursor-pointer"
-          >
+          <button type="button" disabled={detecting || loading} onClick={handleAutoDetect} className={SECONDARY}>
             {detecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            Auto-Detect PII
+            Auto-detect PII
           </button>
         )}
 
         {totalPages > 1 && (
-          <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-            <button
-              type="button"
-              disabled={page === 0 || loading}
-              onClick={() => handlePageChange(page - 1)}
-              className="rounded-lg p-1.5 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
-              aria-label="Previous page"
-            >
+          <div className={GROUP}>
+            <button type="button" className={ICON} disabled={page === 0 || loading} onClick={() => handlePageChange(page - 1)} aria-label="Previous page">
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <span className="px-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Page {page + 1} / {totalPages}
-            </span>
-            <button
-              type="button"
-              disabled={page >= totalPages - 1 || loading}
-              onClick={() => handlePageChange(page + 1)}
-              className="rounded-lg p-1.5 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40 cursor-pointer"
-              aria-label="Next page"
-            >
+            <span className="px-2">Page {page + 1} / {totalPages}</span>
+            <button type="button" className={ICON} disabled={page >= totalPages - 1 || loading} onClick={() => handlePageChange(page + 1)} aria-label="Next page">
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        <div className="inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-slate-800 p-1">
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.max(0.5, +(z - 0.25).toFixed(2)))}
-            className="rounded-lg p-1.5 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 cursor-pointer"
-            aria-label="Zoom out"
-          >
+        <div className={GROUP}>
+          <button type="button" className={ICON} onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} aria-label="Zoom out">
             <ZoomOut className="w-4 h-4" />
           </button>
-          <span className="px-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.25).toFixed(2)))}
-            className="rounded-lg p-1.5 text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-700 cursor-pointer"
-            aria-label="Zoom in"
-          >
+          <span className="px-1.5">{Math.round(zoom * 100)}%</span>
+          <button type="button" className={ICON} onClick={() => setZoom((z) => Math.min(2.5, z + 0.25))} aria-label="Zoom in">
             <ZoomIn className="w-4 h-4" />
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={handleUndo}
-          disabled={pageBoxCount === 0}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
-        >
-          <Undo2 className="w-4 h-4" />
-          Undo
+        <button type="button" onClick={handleUndo} disabled={!pageBoxCount} className={SECONDARY}>
+          <Undo2 className="w-4 h-4" /> Undo
         </button>
-
-        <button
-          type="button"
-          onClick={handleClearPage}
-          disabled={pageBoxCount === 0}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
-        >
-          <Trash2 className="w-4 h-4" />
-          Clear
+        <button type="button" onClick={handleClearPage} disabled={!pageBoxCount} className={SECONDARY}>
+          <Trash2 className="w-4 h-4" /> Clear page
         </button>
-
-        <span className="text-xs font-medium text-slate-500 dark:text-slate-400 px-1">
-          {activeBoxCount} / {boxes.length} active
-        </span>
+        <span className={muted}>{activeBoxCount} / {boxes.length} active</span>
 
         <div className="flex flex-wrap gap-2 w-full sm:w-auto sm:ml-auto">
-          <button
-            type="button"
-            onClick={handleExportPng}
-            disabled={!file}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
-          >
-            <FileImage className="w-4 h-4" />
-            PNG
+          <button type="button" onClick={handleExportPng} disabled={!file || loading} className={SECONDARY}>
+            <FileImage className="w-4 h-4" /> PNG
           </button>
-
-          <button
-            type="button"
-            onClick={handleExportPdf}
-            disabled={!file || activeBoxCount === 0 || exporting}
-            className="inline-flex items-center gap-2 rounded-xl bg-slate-900 dark:bg-white px-4 py-2 text-sm font-semibold text-white dark:text-slate-900 disabled:opacity-40 cursor-pointer transition-opacity"
-          >
+          <button type="button" onClick={handleExportPdf} disabled={!file || !activeBoxCount || exporting} className={button}>
             {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-            {exporting ? 'Exporting...' : 'Download PDF'}
+            {exporting ? 'Exporting…' : 'Download PDF'}
           </button>
         </div>
       </div>
 
-      {/* Field-Type Filter Bar */}
       {boxes.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 shadow-sm">
-          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mr-1">
-            Redact fields:
-          </span>
+        <div className={`${card} !py-3 flex flex-wrap items-center gap-2`}>
+          <span className="text-sm font-semibold mr-1">Redact fields:</span>
           {labels.map((label) => {
             const ofType = boxes.filter((b) => b.label === label)
-            const activeCount = ofType.filter((b) => b.enabled).length
-            const checked = activeCount === ofType.length
+            const on = ofType.filter((b) => b.enabled).length
             return (
-              <label
-                key={label}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold cursor-pointer transition-colors ${
-                  activeCount > 0
-                    ? 'bg-violet-600 text-white border-violet-600'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-700'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(e) => handleToggleType(label, e.target.checked)}
-                  className="accent-white"
-                />
-                <span>{label}</span>
-                <span className="opacity-80">
-                  ({activeCount}/{ofType.length})
-                </span>
+              <label key={label} className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold cursor-pointer ${on ? 'bg-violet-600 text-white border-violet-600' : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700'}`}>
+                <input type="checkbox" checked={on === ofType.length} onChange={(e) => handleToggleType(label, e.target.checked)} />
+                {label} ({on}/{ofType.length})
               </label>
             )
           })}
-          <button
-            type="button"
-            onClick={() => handleToggleAll(!allSelected)}
-            className="ml-auto text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
-          >
+          <button type="button" onClick={() => handleToggleAll(!allSelected)} className="ml-auto text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer">
             {allSelected ? 'Deselect all' : 'Select all'}
           </button>
         </div>
       )}
 
       {lastCert && (
-        <div
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
-            lastCert.verifiedSafe
-              ? 'border-emerald-200 dark:border-emerald-900/50 bg-emerald-50 dark:bg-emerald-950/40'
-              : 'border-amber-200 dark:border-amber-900/50 bg-amber-50 dark:bg-amber-950/40'
-          }`}
-        >
-          <div
-            className={`flex flex-wrap items-center gap-2 ${
-              lastCert.verifiedSafe
-                ? 'text-emerald-800 dark:text-emerald-300'
-                : 'text-amber-800 dark:text-amber-300'
-            }`}
-          >
+        <div className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${safe ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-950' : 'border-amber-400 bg-amber-50 dark:bg-amber-950'}`}>
+          <div className="flex flex-wrap items-center gap-2">
             <ShieldCheck className="w-5 h-5 shrink-0" />
-            <span
-              className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                lastCert.verifiedSafe
-                  ? 'bg-emerald-600 text-white'
-                  : 'bg-amber-500 text-white'
-              }`}
-            >
-              {lastCert.verifiedSafe
-                ? 'VERIFIED SAFE • 0 LEAKS'
-                : `${lastCert.leakedCount} POTENTIAL LEAK(S)`}
-            </span>
-            <span>
-              Metadata stripped • SHA-256:{' '}
-              <code className="font-mono text-xs">{lastCert.sha256.slice(0, 16)}…</code>
-            </span>
+            <strong>{safe ? 'Verified safe, 0 leaks' : `${lastCert.leakedCount} potential leak(s)`}</strong>
+            <span>Metadata stripped. SHA-256: <code className="text-xs">{lastCert.sha256.slice(0, 16)}…</code></span>
           </div>
-          <button
-            type="button"
-            onClick={handleCertificate}
-            className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
-          >
-            Download Certificate
-          </button>
+          <button type="button" onClick={handleCertificate} className={SECONDARY}>Download certificate</button>
         </div>
       )}
 
-      {error && (
-        <div className="rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/40 px-4 py-3 text-sm text-red-700 dark:text-red-300">
-          {error}
-        </div>
-      )}
+      <ErrorBox message={error} />
 
-      {/* Canvas Preview */}
-      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm overflow-auto max-h-[75vh] text-center">
+      <div className={`${card} overflow-auto max-h-[75vh] text-center`}>
         {!file && (
-          <div className="flex flex-col items-center justify-center py-20 text-slate-400 dark:text-slate-500">
-            <ImageIcon className="w-12 h-12 mb-3 opacity-60" />
-            <p className="text-sm font-medium">Upload a photo (PNG/JPG) or PDF to start selecting areas to blackout</p>
-          </div>
+          <label className="flex flex-col items-center gap-3 rounded-xl border border-dashed border-violet-400 bg-slate-50 dark:bg-slate-950 py-16 cursor-pointer hover:bg-violet-50 dark:hover:bg-slate-800">
+            <ImageIcon className="w-12 h-12 text-violet-500" />
+            <span className="font-semibold">Choose a photo or PDF</span>
+            <span className={muted}>PNG, JPG or PDF</span>
+            <input type="file" accept={ACCEPT} onChange={handleFileChange} className="sr-only" />
+          </label>
         )}
 
         {loading && (
           <div className="flex items-center justify-center gap-2 py-8 text-sm text-violet-600 dark:text-violet-400">
-            <Loader2 className="w-4 h-4 animate-spin" />
-            Rendering page...
+            <Loader2 className="w-4 h-4 animate-spin" /> Rendering page…
           </div>
         )}
 
         <div
           style={{ width: zoom === 1 ? undefined : `${zoom * 100}%` }}
-          className={`${file ? 'inline-block' : 'hidden'} ${zoom === 1 ? 'max-w-full' : 'max-w-none'} relative align-top`}
+          className={`${file && !loading ? 'inline-block' : 'hidden'} ${zoom === 1 ? 'max-w-full' : 'max-w-none'} relative align-top`}
         >
           <canvas
             ref={canvasRef}
@@ -667,30 +498,23 @@ export default function ManualEditorPage() {
             onContextMenu={handleContextMenu}
             className="block w-full h-auto rounded-lg shadow-md cursor-crosshair touch-none"
           />
-
           {boxes
             .filter((b) => b.page === page)
             .map((b) => (
               <button
                 key={b.id}
                 type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleDeleteBox(b.id)
-                }}
+                onClick={() => handleDeleteBox(b.id)}
                 title={`Remove ${b.label} box`}
                 aria-label={`Remove ${b.label} box`}
-                style={{
-                  left: `${(b.x + b.width) * 100}%`,
-                  top: `${b.y * 100}%`,
-                }}
-                className="absolute -translate-x-1/2 -translate-y-1/2 flex items-center justify-center w-4 h-4 rounded-full bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer z-10 transition-transform hover:scale-110"
+                style={{ left: `${(b.x + b.width) * 100}%`, top: `${b.y * 100}%` }}
+                className="absolute z-10 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center w-4 h-4 rounded-full bg-red-600 hover:bg-red-700 text-white cursor-pointer"
               >
                 <X className="w-2.5 h-2.5" strokeWidth={3} />
               </button>
             ))}
         </div>
       </div>
-    </div>
+    </Page>
   )
 }

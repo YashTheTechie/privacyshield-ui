@@ -8,38 +8,57 @@
 }
 
 @layer base {
-  html { scroll-behavior: smooth; scrollbar-gutter: stable; }
+  html { scrollbar-gutter: stable; }
   body { @apply bg-slate-50 text-slate-900 antialiased dark:bg-slate-950 dark:text-slate-100; }
+  h1 { letter-spacing: -0.02em; }
+  table { font-variant-numeric: tabular-nums; }
+
+  /* One focus style everywhere, shown for keyboard users */
+  :focus-visible { outline: 2px solid var(--color-violet-500); outline-offset: 2px; }
+
+  button:disabled { cursor: not-allowed; }
 }
 
-/* Buttons: soft hover lift and press */
 button, main label {
-  transition: background-color .25s, border-color .25s, color .25s, box-shadow .25s,
-    opacity .25s, translate .25s cubic-bezier(.22,1,.36,1), scale .15s;
+  transition: background-color .2s, border-color .2s, color .2s, box-shadow .2s, opacity .2s, scale .15s, translate .2s;
 }
-main button:hover:not(:disabled) { translate: 0 -1px; }
-button:active:not(:disabled) { scale: .96; }
+button:active:not(:disabled) { scale: .97; }
 
-/* Page sections enter one after another */
-.page > div > * { animation: rise .55s cubic-bezier(.22,1,.36,1) backwards; }
-.page > div > :nth-child(2) { animation-delay: .07s; }
-.page > div > :nth-child(3) { animation-delay: .14s; }
-.page > div > :nth-child(n+4) { animation-delay: .21s; }
+/* Page sections rise in one after another */
+.page > div > * { animation: rise .45s cubic-bezier(.22,1,.36,1) backwards; }
+.page > div > :nth-child(2) { animation-delay: .06s; }
+.page > div > :nth-child(3) { animation-delay: .12s; }
+.page > div > :nth-child(n+4) { animation-delay: .18s; }
 
-/* New list items, table rows, alerts and chips appear gently */
-main li, main tbody tr, main [role="alert"], main mark {
-  animation: rise .35s cubic-bezier(.22,1,.36,1) backwards;
-}
+/* Table rows, list items, alerts, chips and highlights */
+main tbody tr, main li, main [role="alert"], main [role="status"] { animation: rise .3s ease-out backwards; }
+main tbody tr:nth-child(2) { animation-delay: .04s; }
+main tbody tr:nth-child(3) { animation-delay: .08s; }
+main tbody tr:nth-child(n+4) { animation-delay: .12s; }
+main mark, main .rounded-full { animation: pop .25s ease-out backwards; }
 
-@keyframes rise { from { opacity: 0; translate: 0 14px; } }
+/* Icons respond to the pointer */
+nav a svg, button svg { transition: scale .2s; }
+nav a:hover svg, button:hover:not(:disabled) svg { scale: 1.15; }
+
+/* Dropzone: the redacted bars sweep in again on hover */
+button:hover .ps-doc > :nth-child(even) { animation: sweep .5s ease-out; }
+.ps-doc > * { transform-origin: left; }
+
+@keyframes rise { from { opacity: 0; translate: 0 12px; } }
+@keyframes pop { from { opacity: 0; scale: .85; } }
+@keyframes sweep { from { scale: 0 1; } }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
 /* Light / dark cross-fade */
 .theme-switching * { transition: none !important; }
 ::view-transition-old(root), ::view-transition-new(root) {
-  animation-duration: .45s;
+  animation-duration: .35s;
   animation-timing-function: ease-in-out;
 }
+
+/* Dark scrollbars and form controls in dark mode */
+:root.dark { color-scheme: dark; }

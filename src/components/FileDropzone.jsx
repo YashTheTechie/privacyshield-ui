@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { ScanLine, FileText, X, AlertCircle } from 'lucide-react'
+import { ScanLine, FileText, X } from 'lucide-react'
+import { ErrorBox, muted } from './ui'
 
 const MAX_BYTES = 10 * 1024 * 1024
 
@@ -26,59 +27,37 @@ export default function FileDropzone({
     if (!fileList || fileList.length === 0) return
     const types = accept.split(',').map((t) => t.trim().toLowerCase())
     const all = Array.from(fileList)
-    const valid = all.filter(
-      (f) => f.size <= MAX_BYTES && types.some((t) => f.name.toLowerCase().endsWith(t))
-    )
+    const valid = all.filter((f) => f.size <= MAX_BYTES && types.some((t) => f.name.toLowerCase().endsWith(t)))
     setError(valid.length < all.length ? `Some files were skipped. Use ${accept} files up to 10MB.` : '')
     if (valid.length) onFilesSelected(multiple ? valid : valid.slice(0, 1))
   }
 
   return (
     <div className="space-y-3">
-      <style>{`
-        @keyframes ps-scan { from { top: 8% } to { top: 92% } }
-        @media (prefers-reduced-motion: reduce) { .ps-scan { animation: none !important; top: 50% } }
-      `}</style>
-
       <button
         type="button"
         onClick={() => inputRef.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault()
-          setDragging(true)
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false)
-        }}
+        onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setDragging(false) }}
         onDrop={(e) => {
           e.preventDefault()
           setDragging(false)
           handleFiles(e.dataTransfer.files)
         }}
-        className={`group relative w-full overflow-hidden rounded-2xl border p-8 text-center cursor-pointer transition-colors focus:outline-none focus-visible:ring-4 focus-visible:ring-violet-300 ${
-          dragging ? 'border-violet-600 bg-violet-100 dark:bg-violet-950' : 'border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-violet-500'
+        className={`flex w-full flex-col items-center gap-2 rounded-xl border border-dashed px-4 py-7 text-center cursor-pointer ${
+          dragging ? 'border-violet-600 bg-violet-100 dark:bg-violet-950' : 'border-violet-400 bg-slate-50 dark:bg-slate-950 hover:bg-violet-50 dark:hover:bg-slate-800'
         }`}
       >
-        {dragging && (
-          <span
-            className="ps-scan pointer-events-none absolute inset-x-4 h-0.5 bg-violet-600"
-            style={{ animation: 'ps-scan 1.2s ease-in-out infinite alternate' }}
-          />
-        )}
-
-        {/* Mini document with "redacted" lines */}
-        <span aria-hidden="true" className="mx-auto mb-4 flex w-20 flex-col gap-2 rounded-md bg-white dark:bg-slate-900 p-3">
-          <span className="h-1.5 w-full rounded bg-slate-300" />
-          <span className="h-1.5 w-3/4 rounded bg-violet-400 group-hover:bg-violet-600 transition-colors" />
-          <span className="h-1.5 w-full rounded bg-slate-300" />
-          <span className="h-1.5 w-1/2 rounded bg-violet-400 group-hover:bg-violet-600 transition-colors" />
+        {/* Mini document with redacted lines */}
+        <span aria-hidden="true" className="ps-doc flex w-14 flex-col gap-1.5 rounded-md border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-900">
+          <span className="h-1 w-full rounded bg-slate-300 dark:bg-slate-600" />
+          <span className="h-1.5 w-3/4 rounded-sm bg-violet-600" />
+          <span className="h-1 w-full rounded bg-slate-300 dark:bg-slate-600" />
+          <span className="h-1.5 w-1/2 rounded-sm bg-violet-600" />
         </span>
-
-        <span className="block text-base font-semibold text-slate-900 dark:text-slate-100">
-          {dragging ? 'Release to add your file' : label}
-        </span>
-        <span className="mt-1 block text-sm text-slate-400">{hint}</span>
-        <span className="mt-4 inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-medium text-white group-hover:bg-violet-500">
+        <span className="font-semibold">{dragging ? `Release to add your file${multiple ? 's' : ''}` : label}</span>
+        <span className={muted}>{hint}</span>
+        <span className="mt-1 inline-flex items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold text-white">
           <ScanLine className="w-4 h-4" /> Choose file{multiple ? 's' : ''}
         </span>
       </button>
@@ -88,42 +67,25 @@ export default function FileDropzone({
         type="file"
         accept={accept}
         multiple={multiple}
-        onChange={(e) => {
-          handleFiles(e.target.files)
-          e.target.value = ''
-        }}
+        onChange={(e) => { handleFiles(e.target.files); e.target.value = '' }}
         className="hidden"
       />
 
-      {error && (
-        <p role="alert" className="flex items-center gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
-          <AlertCircle className="w-4 h-4 shrink-0" /> {error}
-        </p>
-      )}
+      <ErrorBox message={error} />
 
       {files.length > 0 && (
-        <ul className="space-y-2">
+        <ul className="max-h-48 space-y-2 overflow-y-auto">
           {files.map((file, idx) => (
-            <li
-              key={`${file.name}-${idx}`}
-              className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2.5 text-sm"
-            >
+            <li key={`${file.name}-${idx}`} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm">
               <div className="flex items-center gap-3 min-w-0">
-                <span className="rounded-lg bg-violet-50 p-2">
-                  <FileText className="w-4 h-4 text-violet-600" />
-                </span>
+                <FileText className="w-4 h-4 shrink-0 text-violet-600 dark:text-violet-400" />
                 <div className="min-w-0">
-                  <p className="truncate font-medium text-slate-900 dark:text-slate-100">{file.name}</p>
+                  <p className="truncate font-medium">{file.name}</p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">{formatSize(file.size)}</p>
                 </div>
               </div>
               {onRemoveFile && (
-                <button
-                  type="button"
-                  onClick={() => onRemoveFile(idx)}
-                  className="p-2 rounded-lg text-slate-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-                  aria-label={`Remove ${file.name}`}
-                >
+                <button type="button" onClick={() => onRemoveFile(idx)} aria-label={`Remove ${file.name}`} className="p-2 rounded-lg text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950 cursor-pointer">
                   <X className="w-4 h-4" />
                 </button>
               )}

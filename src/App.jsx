@@ -1,4 +1,5 @@
-import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
+import { useEffect } from 'react'
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom'
 import Navbar from './components/Navbar'
 import WorkspacePage from './pages/WorkspacePage'
 import ManualEditorPage from './pages/ManualEditorPage'
@@ -9,7 +10,9 @@ import ReportsPage from './pages/ReportsPage'
 function AnimatedRoutes() {
   const { pathname } = useLocation()
 
-  // The key replays the entrance animation on every page change
+  // Start each page at the top
+  useEffect(() => { window.scrollTo(0, 0) }, [pathname])
+
   return (
     <div key={pathname} className="page">
       <Routes>
@@ -18,6 +21,7 @@ function AnimatedRoutes() {
         <Route path="/batch" element={<BatchScanPage />} />
         <Route path="/verify" element={<VerifyPdfPage />} />
         <Route path="/reports" element={<ReportsPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </div>
   )

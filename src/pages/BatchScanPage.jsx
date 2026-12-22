@@ -1,10 +1,12 @@
 import { useState } from 'react'
-import { Files, Loader2, Trash2 } from 'lucide-react'
+import { Download, Files, Loader2, Trash2, CheckCircle2 } from 'lucide-react'
 import FileDropzone from '../components/FileDropzone'
 import { Page, ErrorBox, Table, card, button, muted } from '../components/ui'
-import { batchScan } from '../api/client'
+import { batchScan, redactAndExportPdf } from '../api/client'
 
 const TYPES = ['EMAIL', 'PHONE', 'AADHAAR', 'PAN']
+// Same width for the button and the "Clean" label, so the column lines up
+const ACTION = 'inline-flex h-9 w-44 items-center justify-center gap-2 whitespace-nowrap rounded-lg text-xs font-semibold'
 
 const count = (row, type) => {
   const c = row.countsByCategory || row.categoryCounts || {}
@@ -15,6 +17,8 @@ export default function BatchScanPage() {
   const [files, setFiles] = useState([])
   const [results, setResults] = useState([])
   const [loading, setLoading] = useState(false)
+  const [redactingKey, setRedactingKey] = useState(null)
+  const [format, setFormat] = useState('CATEGORY')
   const [error, setError] = useState('')
 
   const scan = async () => {
@@ -28,6 +32,33 @@ export default function BatchScanPage() {
       setError(err.response?.data?.message || 'Batch scan failed. Make sure the Spring Boot server is running on port 9090.')
     } finally {
       setLoading(false)
+    }
+  }
+
+  const redactAndDownload = async (row, index) => {
+    const fileName = row.fileName || row.filename || ''
+    const targetFile = files.find((f) => f.name === fileName) || files[index]
+    if (!targetFile) {
+      setError(`Could not locate "${fileName}" in the selected files.`)
+      return
+    }
+
+    setError('')
+    setRedactingKey(`${fileName}-${index}`)
+    try {
+      const res = await redactAndExportPdf(targetFile, format)
+      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `redacted_${targetFile.name.replace(/\.[^.]+$/, '')}.pdf`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setError(err.response?.data?.message || `Failed to redact "${targetFile.name}". Make sure the Spring Boot server is running on port 9090.`)
+    } finally {
+      setRedactingKey(null)
     }
   }
 
@@ -69,11 +100,44 @@ export default function BatchScanPage() {
       </div>
 
       {results.length > 0 && (
-        <div className={`${card} space-y-3`}>
-          <h2 className="font-bold">{total} finding{total === 1 ? '' : 's'} in {results.length} file{results.length === 1 ? '' : 's'}</h2>
+        <div className={`${card} space-y-4`}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-bold">
+              {total} finding{total === 1 ? '' : 's'} in {results.length} file{results.length === 1 ? '' : 's'}
+            </h2>
+            <label className="flex items-center gap-2 text-sm font-medium">
+              Replace with
+              <select value={format} onChange={(e) => setFormat(e.target.value)} className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900">
+                <option value="CATEGORY">Category tags</option>
+                <option value="REDACTED">Uniform [REDACTED]</option>
+                <option value="PARTIAL">Partial mask</option>
+              </select>
+            </label>
+          </div>
           <Table
-            head={['File', 'Email', 'Phone', 'Aadhaar', 'PAN', 'Total']}
-            rows={results.map((r, i) => [r.fileName || r.filename || `File ${i + 1}`, ...TYPES.map((t) => count(r, t)), r.totalFindings ?? 0])}
+            centerLast
+            head={['File', 'Email', 'Phone', 'Aadhaar', 'PAN', 'Total', 'Download']}
+            rows={results.map((r, i) => {
+              const name = r.fileName || r.filename || `File ${i + 1}`
+              const rowTotal = r.totalFindings ?? 0
+              const busy = redactingKey === `${name}-${i}`
+
+              return [
+                name,
+                ...TYPES.map((t) => count(r, t)),
+                rowTotal,
+                rowTotal > 0 ? (
+                  <button type="button" disabled={redactingKey !== null} onClick={() => redactAndDownload(r, i)} className={`${ACTION} bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50 cursor-pointer`}>
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                    {busy ? 'Redacting…' : 'Redact & download'}
+                  </button>
+                ) : (
+                  <span className={`${ACTION} text-emerald-600 dark:text-emerald-400`}>
+                    <CheckCircle2 className="h-4 w-4" /> Clean
+                  </span>
+                ),
+              ]
+            })}
           />
         </div>
       )}

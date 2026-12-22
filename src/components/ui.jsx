@@ -49,12 +49,13 @@ export function ErrorBox({ message }) {
   )
 }
 
-export function Table({ head, rows }) {
+export function Table({ head, rows, centerLast = false }) {
+  const align = (i) => (centerLast && i === head.length - 1 ? 'text-center' : '')
   return (
     <div className="max-h-[28rem] overflow-auto">
       <table className="w-full text-left text-sm">
         <thead className="sticky top-0 bg-violet-50 dark:bg-violet-950">
-          <tr>{head.map((h) => <th key={h} className="whitespace-nowrap px-4 py-3 font-semibold">{h}</th>)}</tr>
+          <tr>{head.map((h, i) => <th key={h} className={`whitespace-nowrap px-4 py-3 font-semibold ${align(i)}`}>{h}</th>)}</tr>
         </thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
           {rows.length === 0 && (
@@ -62,7 +63,7 @@ export function Table({ head, rows }) {
           )}
           {rows.map((cells, i) => (
             <tr key={i} className="hover:bg-slate-50 dark:hover:bg-slate-800">
-              {cells.map((c, j) => <td key={j} className="px-4 py-3">{c}</td>)}
+              {cells.map((c, j) => <td key={j} className={`px-4 py-3 ${align(j)}`}>{c}</td>)}
             </tr>
           ))}
         </tbody>

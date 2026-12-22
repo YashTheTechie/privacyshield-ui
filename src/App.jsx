@@ -6,6 +6,7 @@ import ManualEditorPage from './pages/ManualEditorPage'
 import BatchScanPage from './pages/BatchScanPage'
 import VerifyPdfPage from './pages/VerifyPdfPage'
 import ReportsPage from './pages/ReportsPage'
+import { getSessionId } from './utils/session'
 
 function AnimatedRoutes() {
   const { pathname } = useLocation()
@@ -28,6 +29,19 @@ function AnimatedRoutes() {
 }
 
 export default function App() {
+  useEffect(() => {
+    const baseUrl = import.meta.env.VITE_API_URL || 'http://localhost:9090'
+    const sessionId = getSessionId()
+
+    const handleClose = () => {
+      const url = `${baseUrl}/api/reports/session/clear?sessionId=${encodeURIComponent(sessionId)}`
+      navigator.sendBeacon(url)
+    }
+
+    window.addEventListener('pagehide', handleClose)
+    return () => window.removeEventListener('pagehide', handleClose)
+  }, [])
+
   return (
     <BrowserRouter>
       <div className="flex min-h-screen flex-col">

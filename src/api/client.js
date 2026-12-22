@@ -1,7 +1,13 @@
 import axios from 'axios'
+import { getSessionId } from '../utils/session'
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:9090',
+})
+
+api.interceptors.request.use((config) => {
+  config.headers['X-Session-Id'] = getSessionId()
+  return config
 })
 
 export const checkHealth = () => api.get('/api/reports/summary')
@@ -67,5 +73,6 @@ export const batchScan = (files) => {
 export const getSummary = () => api.get('/api/reports/summary')
 export const getScans = () => api.get('/api/reports/scans')
 export const getAuditLogs = () => api.get('/api/reports/audit-logs')
+export const clearSession = () => api.post('/api/reports/session/clear')
 
 export default api

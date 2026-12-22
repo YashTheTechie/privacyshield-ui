@@ -14,6 +14,7 @@ const PATTERNS = [
   { category: 'PAN', regex: /\b[A-Z]{5}\d{4}[A-Z]\b/g },
   { category: 'AADHAAR', regex: /(?<!\d[\s-]?)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?![\s-]?\d)/g },
 ]
+const ALL_CATEGORIES = ['EMAIL', 'PHONE', 'PAN', 'AADHAAR', 'CARD', 'UPI', 'IFSC', 'KEYWORD']
 const TILES = [['EMAIL', 'Emails', Mail], ['PHONE', 'Phones', Phone], ['PAN', 'PAN', CreditCard], ['AADHAAR', 'Aadhaar', Fingerprint]]
 const CARD = 'rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-5 shadow-lg shadow-violet-950/5'
 const INPUT = 'rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500'
@@ -70,7 +71,8 @@ export default function WorkspacePage() {
   const [format, setFormat] = useState('CATEGORY')
   const [input, setInput] = useState('')
   const [keywords, setKeywords] = useState([])
-  const [off, setOff] = useState({}) // unticked findings
+  const [off, setOff] = useState({}) // unticked individual findings (text mode)
+  const [excludedFileTypes, setExcludedFileTypes] = useState({}) // unticked categories (file mode)
   const [copied, setCopied] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -78,7 +80,14 @@ export default function WorkspacePage() {
 
   useEffect(() => {
     if (!state?.reset) return
-    setText(''); setFiles([]); setKeywords([]); setInput(''); setOff({}); setError(''); setLastExport(null)
+    setText('')
+    setFiles([])
+    setKeywords([])
+    setInput('')
+    setOff({})
+    setExcludedFileTypes({})
+    setError('')
+    setLastExport(null)
   }, [state?.reset])
 
   const findings = useMemo(() => {
@@ -99,6 +108,48 @@ export default function WorkspacePage() {
   const active = findings.filter((f) => !off[f.key])
   const count = (c) => findings.filter((f) => f.category === c).length
   const risk = count('AADHAAR') || count('PAN') || count('CARD') ? 'HIGH' : findings.length >= 2 ? 'MEDIUM' : 'LOW'
+
+  const presentCategories = useMemo(
+    () => [...new Set(findings.map((f) => f.category))],
+    [findings]
+  )
+
+  const toggleCategoryText = (category, checked) => {
+    setOff((prev) => {
+      const next = { ...prev }
+      for (const f of findings) {
+        if (f.category === category) next[f.key] = !checked
+      }
+      return next
+    })
+  }
+
+  const toggleAllText = (checked) => {
+    if (checked) {
+      setOff({})
+      return
+    }
+    const next = {}
+    for (const f of findings) next[f.key] = true
+    setOff(next)
+  }
+
+  const toggleCategoryFile = (category, checked) => {
+    setExcludedFileTypes((prev) => ({ ...prev, [category]: !checked }))
+  }
+
+  const toggleAllFile = (checked) => {
+    if (checked) {
+      setExcludedFileTypes({})
+      return
+    }
+    const next = {}
+    for (const c of ALL_CATEGORIES) next[c] = true
+    setExcludedFileTypes(next)
+  }
+
+  const allTextSelected = findings.length > 0 && active.length === findings.length
+  const allFileSelected = ALL_CATEGORIES.every((c) => !excludedFileTypes[c])
 
   const getReplacement = (f) => {
     if (format === 'PARTIAL') return maskPartial(f.category, f.value)
@@ -133,8 +184,12 @@ export default function WorkspacePage() {
     setError('')
     setLoading(true)
     try {
+      const excludedTypes = mode === 'file'
+        ? ALL_CATEGORIES.filter((c) => excludedFileTypes[c])
+        : presentCategories.filter((c) => findings.filter((f) => f.category === c).every((f) => off[f.key]))
+
       const target = mode === 'file' ? files[0] : new File([text], 'pasted-document.txt', { type: 'text/plain' })
-      const res = await redactAndExportPdf(target, format, keywords)
+      const res = await redactAndExportPdf(target, format, keywords, excludedTypes)
       const verifiedSafe = res.headers?.['x-verified-safe'] === 'true'
       const leakedCount = Number(res.headers?.['x-leaked-count'] || 0)
       const name = `redacted_${target.name.replace(/\.[^.]+$/, '')}.pdf`
@@ -213,6 +268,81 @@ export default function WorkspacePage() {
         ))}
       </div>
 
+      {/* Field-Type Filter Bar (works for both Paste text and Upload file) */}
+      {(mode === 'file' || presentCategories.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2.5 shadow-sm">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mr-1">
+            Redact fields:
+          </span>
+          {mode === 'text' ? (
+            <>
+              {presentCategories.map((category) => {
+                const ofType = findings.filter((f) => f.category === category)
+                const activeCount = ofType.filter((f) => !off[f.key]).length
+                const checked = activeCount === ofType.length
+                return (
+                  <label
+                    key={category}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold cursor-pointer transition-colors ${
+                      activeCount > 0
+                        ? 'bg-violet-600 text-white border-violet-600'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => toggleCategoryText(category, e.target.checked)}
+                      className="accent-white"
+                    />
+                    <span>{category}</span>
+                    <span className="opacity-80">({activeCount}/{ofType.length})</span>
+                  </label>
+                )
+              })}
+              <button
+                type="button"
+                onClick={() => toggleAllText(!allTextSelected)}
+                className="ml-auto text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+              >
+                {allTextSelected ? 'Deselect all' : 'Select all'}
+              </button>
+            </>
+          ) : (
+            <>
+              {ALL_CATEGORIES.map((category) => {
+                const checked = !excludedFileTypes[category]
+                return (
+                  <label
+                    key={category}
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold cursor-pointer transition-colors ${
+                      checked
+                        ? 'bg-violet-600 text-white border-violet-600'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => toggleCategoryFile(category, e.target.checked)}
+                      className="accent-white"
+                    />
+                    <span>{category}</span>
+                  </label>
+                )
+              })}
+              <button
+                type="button"
+                onClick={() => toggleAllFile(!allFileSelected)}
+                className="ml-auto text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+              >
+                {allFileSelected ? 'Deselect all' : 'Select all'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {error && (
         <p role="alert" className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           <AlertCircle className="w-4 h-4" /> {error}
@@ -228,7 +358,7 @@ export default function WorkspacePage() {
               <ul className="max-h-56 overflow-y-auto space-y-1.5">
                 {findings.map((f) => (
                   <li key={f.key}>
-                    <label className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-sm cursor-pointer ${off[f.key] ? 'border-slate-200 dark:border-slate-700 text-slate-400' : 'border-violet-200 bg-violet-50 text-slate-900 dark:text-slate-100'}`}>
+                    <label className={`flex items-center gap-3 rounded-xl border px-3 py-2 text-sm cursor-pointer ${off[f.key] ? 'border-slate-200 dark:border-slate-700 text-slate-400' : 'border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-950/60 text-slate-900 dark:text-slate-100'}`}>
                       <input type="checkbox" checked={!off[f.key]} onChange={() => setOff({ ...off, [f.key]: !off[f.key] })} />
                       <span className="flex-1 truncate font-mono">{f.value}</span>
                       <span className="text-xs font-semibold">{f.category}</span>

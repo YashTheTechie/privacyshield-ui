@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Upload, Undo2, Trash2, Download, ChevronLeft, ChevronRight,
-  Loader2, Image as ImageIcon, Sparkles, ZoomIn, ZoomOut, ShieldCheck, FileImage
+  Loader2, Image as ImageIcon, Sparkles, ZoomIn, ZoomOut, ShieldCheck, FileImage, X
 } from 'lucide-react'
 import { detectBoxes, downloadCertificate, manualRedact } from '../api/client'
 
@@ -14,7 +14,7 @@ export default function ManualEditorPage() {
   const [file, setFile] = useState(null)
   const [page, setPage] = useState(0) // 0-indexed to match backend ManualBox
   const [totalPages, setTotalPages] = useState(1)
-  const [boxes, setBoxes] = useState([]) // { page, x, y, width, height, label? }
+  const [boxes, setBoxes] = useState([]) // { id, page, x, y, width, height, label, source, enabled }
   const [zoom, setZoom] = useState(1)
   const [loading, setLoading] = useState(false)
   const [detecting, setDetecting] = useState(false)
@@ -37,12 +37,25 @@ export default function ManualEditorPage() {
       const by = b.y * canvas.height
       const bw = b.width * canvas.width
       const bh = b.height * canvas.height
-      ctx.fillStyle = '#000000'
-      ctx.fillRect(bx, by, bw, bh)
-      if (b.label) {
+
+      if (b.enabled) {
+        ctx.setLineDash([])
+        ctx.fillStyle = '#000000'
+        ctx.fillRect(bx, by, bw, bh)
+        if (b.source === 'AUTO' || b.label) {
+          ctx.strokeStyle = '#7c3aed'
+          ctx.lineWidth = 1.5
+          ctx.strokeRect(bx, by, bw, bh)
+        }
+      } else {
+        ctx.save()
+        ctx.fillStyle = 'rgba(124, 58, 237, 0.14)'
+        ctx.fillRect(bx, by, bw, bh)
+        ctx.setLineDash([6, 4])
         ctx.strokeStyle = '#7c3aed'
-        ctx.lineWidth = 1.5
+        ctx.lineWidth = 2
         ctx.strokeRect(bx, by, bw, bh)
+        ctx.restore()
       }
     }
 
@@ -52,6 +65,7 @@ export default function ManualEditorPage() {
       const ry = Math.min(d.startY, d.curY)
       const rw = Math.abs(d.curX - d.startX)
       const rh = Math.abs(d.curY - d.startY)
+      ctx.setLineDash([])
       ctx.fillStyle = 'rgba(0, 0, 0, 0.78)'
       ctx.fillRect(rx, ry, rw, rh)
       ctx.strokeStyle = '#7c3aed'
@@ -93,6 +107,20 @@ export default function ManualEditorPage() {
     } finally {
       setLoading(false)
     }
+  }
+
+  const handleToggleType = (label, checked) => {
+    setBoxes((prev) =>
+      prev.map((b) => (b.label === label ? { ...b, enabled: checked } : b))
+    )
+  }
+
+  const handleToggleAll = (checked) => {
+    setBoxes((prev) => prev.map((b) => ({ ...b, enabled: checked })))
+  }
+
+  const handleDeleteBox = (id) => {
+    setBoxes((prev) => prev.filter((b) => b.id !== id))
   }
 
   const handleUndo = () => {
@@ -187,11 +215,19 @@ export default function ManualEditorPage() {
     setDetecting(true)
     try {
       const res = await detectBoxes(file)
-      const detected = Array.isArray(res.data) ? res.data : []
-      if (detected.length === 0) {
+      const rawDetected = Array.isArray(res.data) ? res.data : []
+      if (rawDetected.length === 0) {
         setError('No PII patterns found automatically. Draw boxes manually below.')
       } else {
-        setBoxes((prev) => [...prev, ...detected])
+        const now = Date.now()
+        const normalized = rawDetected.map((b, i) => ({
+          ...b,
+          id: `auto-${b.page ?? 0}-${i}-${now}`,
+          label: b.label || 'AUTO',
+          source: 'AUTO',
+          enabled: true,
+        }))
+        setBoxes((prev) => [...prev, ...normalized])
       }
     } catch {
       setError('Auto-detect failed. Check that the Spring Boot backend is running on port 9090.')
@@ -210,7 +246,7 @@ export default function ManualEditorPage() {
   }
 
   const handlePointerDown = (e) => {
-    if (!baseImageRef.current) return
+    if (e.button !== 0 || !baseImageRef.current) return
     const p = getCoords(e)
     drawingRef.current = { startX: p.x, startY: p.y, curX: p.x, curY: p.y }
     canvasRef.current.setPointerCapture(e.pointerId)
@@ -240,22 +276,28 @@ export default function ManualEditorPage() {
       setBoxes((prev) => [
         ...prev,
         {
+          id: `manual-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           page,
           x: rx / canvas.width,
           y: ry / canvas.height,
           width: rw / canvas.width,
           height: rh / canvas.height,
+          label: 'MANUAL',
+          source: 'MANUAL',
+          enabled: true,
         },
       ])
     } else {
-      // Single click inside an existing box removes just that box
+      // Single click inside an existing box toggles redaction on/off
       const nx = d.curX / canvas.width
       const ny = d.curY / canvas.height
       setBoxes((prev) => {
         for (let i = prev.length - 1; i >= 0; i--) {
           const b = prev[i]
           if (b.page === page && nx >= b.x && nx <= b.x + b.width && ny >= b.y && ny <= b.y + b.height) {
-            return [...prev.slice(0, i), ...prev.slice(i + 1)]
+            return prev.map((item, idx) =>
+              idx === i ? { ...item, enabled: !item.enabled } : item
+            )
           }
         }
         return prev
@@ -264,16 +306,53 @@ export default function ManualEditorPage() {
     }
   }
 
+  // Right-click permanently removes a box
+  const handleContextMenu = (e) => {
+    if (!baseImageRef.current) return
+    const canvas = canvasRef.current
+    const p = getCoords(e)
+    const nx = p.x / canvas.width
+    const ny = p.y / canvas.height
+
+    const hitIndex = (() => {
+      for (let i = boxes.length - 1; i >= 0; i--) {
+        const b = boxes[i]
+        if (b.page === page && nx >= b.x && nx <= b.x + b.width && ny >= b.y && ny <= b.y + b.height) {
+          return i
+        }
+      }
+      return -1
+    })()
+
+    if (hitIndex !== -1) {
+      e.preventDefault()
+      setBoxes((prev) => [...prev.slice(0, hitIndex), ...prev.slice(hitIndex + 1)])
+    }
+  }
+
   const handleExportPdf = async () => {
     if (!file) return setError('Upload a photo or PDF first.')
-    if (boxes.length === 0) return setError('Draw or auto-detect at least one black redaction box first.')
+    const activeBoxes = boxes
+      .filter((b) => b.enabled)
+      .map(({ page, x, y, width, height, label }) => ({
+        page,
+        x,
+        y,
+        width,
+        height,
+        label,
+      }))
+
+    if (activeBoxes.length === 0) {
+      return setError('Select at least one redaction box (click a dashed box or enable a field type above).')
+    }
 
     setError('')
     setExporting(true)
     try {
-      const res = await manualRedact(file, boxes)
+      const res = await manualRedact(file, activeBoxes)
       const sha256 = res.headers?.['x-output-sha256'] || ''
-      const boxCount = Number(res.headers?.['x-boxes-applied'] || boxes.length)
+      const boxCount = Number(res.headers?.['x-boxes-applied'] || activeBoxes.length)
       const verifiedSafe = res.headers?.['x-verified-safe'] === 'true'
       const leakedCount = Number(res.headers?.['x-leaked-count'] || 0)
       if (sha256) {
@@ -297,8 +376,27 @@ export default function ManualEditorPage() {
 
   const handleExportPng = () => {
     const canvas = canvasRef.current
-    if (!canvas || !baseImageRef.current || !file) return
-    const url = canvas.toDataURL('image/png')
+    const baseImage = baseImageRef.current
+    if (!canvas || !baseImage || !file) return
+
+    // Render onto a clean offscreen canvas so deselected dashed outlines are not exported
+    const exportCanvas = document.createElement('canvas')
+    exportCanvas.width = canvas.width
+    exportCanvas.height = canvas.height
+    const ctx = exportCanvas.getContext('2d')
+    ctx.drawImage(baseImage, 0, 0, exportCanvas.width, exportCanvas.height)
+    ctx.fillStyle = '#000000'
+    for (const b of boxes) {
+      if (b.page !== page || !b.enabled) continue
+      ctx.fillRect(
+        b.x * exportCanvas.width,
+        b.y * exportCanvas.height,
+        b.width * exportCanvas.width,
+        b.height * exportCanvas.height
+      )
+    }
+
+    const url = exportCanvas.toDataURL('image/png')
     const a = document.createElement('a')
     a.href = url
     a.download = `redacted_${file.name.replace(/\.[^.]+$/, '')}_p${page + 1}.png`
@@ -321,6 +419,9 @@ export default function ManualEditorPage() {
   }
 
   const pageBoxCount = boxes.filter((b) => b.page === page).length
+  const activeBoxCount = boxes.filter((b) => b.enabled).length
+  const labels = [...new Set(boxes.map((b) => b.label))]
+  const allSelected = boxes.length > 0 && activeBoxCount === boxes.length
 
   return (
     <div className="space-y-5">
@@ -329,7 +430,7 @@ export default function ManualEditorPage() {
           Manual Photo &amp; PDF Editor
         </h1>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Auto-detect PII or drag to draw black boxes. Click any box to delete it. Metadata is stripped automatically on export.
+          Auto-detect PII or drag to draw black boxes. Click any box to toggle redaction on/off, or click its × icon to remove it. Metadata is stripped automatically on export.
         </p>
       </div>
 
@@ -422,7 +523,7 @@ export default function ManualEditorPage() {
         </button>
 
         <span className="text-xs font-medium text-slate-500 dark:text-slate-400 px-1">
-          {pageBoxCount} / {boxes.length} boxes
+          {activeBoxCount} / {boxes.length} active
         </span>
 
         <div className="flex flex-wrap gap-2 w-full sm:w-auto sm:ml-auto">
@@ -439,7 +540,7 @@ export default function ManualEditorPage() {
           <button
             type="button"
             onClick={handleExportPdf}
-            disabled={!file || boxes.length === 0 || exporting}
+            disabled={!file || activeBoxCount === 0 || exporting}
             className="inline-flex items-center gap-2 rounded-xl bg-slate-900 dark:bg-white px-4 py-2 text-sm font-semibold text-white dark:text-slate-900 disabled:opacity-40 cursor-pointer transition-opacity"
           >
             {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
@@ -447,6 +548,48 @@ export default function ManualEditorPage() {
           </button>
         </div>
       </div>
+
+      {/* Field-Type Filter Bar */}
+      {boxes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-2.5 shadow-sm">
+          <span className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mr-1">
+            Redact fields:
+          </span>
+          {labels.map((label) => {
+            const ofType = boxes.filter((b) => b.label === label)
+            const activeCount = ofType.filter((b) => b.enabled).length
+            const checked = activeCount === ofType.length
+            return (
+              <label
+                key={label}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold cursor-pointer transition-colors ${
+                  activeCount > 0
+                    ? 'bg-violet-600 text-white border-violet-600'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-300 dark:border-slate-700'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(e) => handleToggleType(label, e.target.checked)}
+                  className="accent-white"
+                />
+                <span>{label}</span>
+                <span className="opacity-80">
+                  ({activeCount}/{ofType.length})
+                </span>
+              </label>
+            )
+          })}
+          <button
+            type="button"
+            onClick={() => handleToggleAll(!allSelected)}
+            className="ml-auto text-xs font-semibold text-violet-600 dark:text-violet-400 hover:underline cursor-pointer"
+          >
+            {allSelected ? 'Deselect all' : 'Select all'}
+          </button>
+        </div>
+      )}
 
       {lastCert && (
         <div
@@ -512,14 +655,41 @@ export default function ManualEditorPage() {
           </div>
         )}
 
-        <canvas
-          ref={canvasRef}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
+        <div
           style={{ width: zoom === 1 ? undefined : `${zoom * 100}%` }}
-          className={`${file ? 'inline-block' : 'hidden'} ${zoom === 1 ? 'max-w-full' : 'max-w-none'} rounded-lg shadow-md cursor-crosshair touch-none`}
-        />
+          className={`${file ? 'inline-block' : 'hidden'} ${zoom === 1 ? 'max-w-full' : 'max-w-none'} relative align-top`}
+        >
+          <canvas
+            ref={canvasRef}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onContextMenu={handleContextMenu}
+            className="block w-full h-auto rounded-lg shadow-md cursor-crosshair touch-none"
+          />
+
+          {boxes
+            .filter((b) => b.page === page)
+            .map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  handleDeleteBox(b.id)
+                }}
+                title={`Remove ${b.label} box`}
+                aria-label={`Remove ${b.label} box`}
+                style={{
+                  left: `${(b.x + b.width) * 100}%`,
+                  top: `${b.y * 100}%`,
+                }}
+                className="absolute -translate-x-1/2 -translate-y-1/2 flex items-center justify-center w-4 h-4 rounded-full bg-red-600 hover:bg-red-700 text-white shadow-sm cursor-pointer z-10 transition-transform hover:scale-110"
+              >
+                <X className="w-2.5 h-2.5" strokeWidth={3} />
+              </button>
+            ))}
+        </div>
       </div>
     </div>
   )

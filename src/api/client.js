@@ -1,17 +1,25 @@
 import axios from 'axios'
 
 const api = axios.create({
-  baseURL: 'http://localhost:9090',
+  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:9090',
 })
 
 export const checkHealth = () => api.get('/api/reports/summary')
 
-export const redactAndExportPdf = (file, format = 'REDACTED', customKeywords = []) => {
+export const redactAndExportPdf = (
+  file,
+  format = 'REDACTED',
+  customKeywords = [],
+  excludedTypes = []
+) => {
   const formData = new FormData()
   formData.append('file', file)
   formData.append('format', format)
   customKeywords.forEach((kw) => {
     if (kw.trim()) formData.append('customKeywords', kw.trim())
+  })
+  excludedTypes.forEach((type) => {
+    if (type.trim()) formData.append('excludedTypes', type.trim())
   })
   return api.post('/api/pdf/redact-export', formData, { responseType: 'blob' })
 }

@@ -3,6 +3,7 @@ import { Download, Files, Loader2, Trash2, CheckCircle2 } from 'lucide-react'
 import FileDropzone from '../components/FileDropzone'
 import { Page, ErrorBox, Table, card, button, muted } from '../components/ui'
 import { batchScan, redactAndExportPdf } from '../api/client'
+import { saveSessionFile } from '../utils/sessionFiles'
 
 const TYPES = ['EMAIL', 'PHONE', 'AADHAAR', 'PAN']
 // Same width for the button and the "Clean" label, so the column lines up
@@ -47,7 +48,9 @@ export default function BatchScanPage() {
     setRedactingKey(`${fileName}-${index}`)
     try {
       const res = await redactAndExportPdf(targetFile, format)
-      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }))
+      const pdfBlob = new Blob([res.data], { type: 'application/pdf' })
+      saveSessionFile(targetFile.name, pdfBlob)
+      const url = URL.createObjectURL(pdfBlob)
       const link = document.createElement('a')
       link.href = url
       link.download = `redacted_${targetFile.name.replace(/\.[^.]+$/, '')}.pdf`

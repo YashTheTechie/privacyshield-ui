@@ -3,6 +3,7 @@ import { RefreshCw, Search, Files, Siren, Fingerprint, History } from 'lucide-re
 import RiskBadge from '../components/RiskBadge'
 import { Page, ErrorBox, Table, CountUp, card, button, muted } from '../components/ui'
 import { getSummary, getScans, getAuditLogs } from '../api/client'
+import { getSessionFileUrl } from '../utils/sessionFiles'
 
 const STATS = [
   ['Total scans', 'totalScans', Files],
@@ -50,7 +51,22 @@ export default function ReportsPage() {
     ? scans
         .map((s, i) => ({ s, file: name(s, i) }))
         .filter(({ file }) => file.toLowerCase().includes(q))
-        .map(({ s, file }) => [file, <RiskBadge level={s.riskLevel} />, s.totalFindings ?? s.findingsCount ?? 0, s.riskScore ?? '—', date(s.createdAt || s.scannedAt || s.timestamp)])
+        .map(({ s, file }) => {
+          const fileUrl = getSessionFileUrl(file)
+          const fileCell = fileUrl ? (
+            <a
+              href={fileUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-violet-600 hover:underline dark:text-violet-400"
+            >
+              {file}
+            </a>
+          ) : (
+            file
+          )
+          return [fileCell, <RiskBadge level={s.riskLevel} />, s.totalFindings ?? s.findingsCount ?? 0, s.riskScore ?? '—', date(s.createdAt || s.scannedAt || s.timestamp)]
+        })
     : logs
         .map((l) => [l.action || l.eventType || 'AUDIT_EVENT', l.details || l.message || l.description || 'Action recorded', date(l.createdAt || l.timestamp)])
         .filter(([action, details]) => `${action} ${details}`.toLowerCase().includes(q))

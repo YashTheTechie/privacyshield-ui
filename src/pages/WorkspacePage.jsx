@@ -5,7 +5,7 @@ import FileDropzone from '../components/FileDropzone'
 import RiskBadge from '../components/RiskBadge'
 import { Page, ErrorBox, card, button, muted } from '../components/ui'
 import { redactAndExportPdf } from '../api/client'
-
+import { saveSessionFile } from '../utils/sessionFiles'
 const PATTERNS = [
   { category: 'CARD', regex: /\b(?:\d[ -]*?){13,16}\b/g },
   { category: 'EMAIL', regex: /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g },
@@ -204,6 +204,7 @@ export default function WorkspacePage() {
       const leakedCount = Number(res.headers?.['x-leaked-count'] || 0)
       const name = `redacted_${target.name.replace(/\.[^.]+$/, '')}.pdf`
       const file = new File([res.data], name, { type: 'application/pdf' })
+      saveSessionFile(target.name, file)
       const url = URL.createObjectURL(file)
       const a = document.createElement('a')
       a.href = url

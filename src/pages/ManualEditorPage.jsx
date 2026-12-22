@@ -5,7 +5,7 @@ import {
 } from 'lucide-react'
 import { Page, ErrorBox, card, button, muted } from '../components/ui'
 import { detectBoxes, downloadCertificate, manualRedact } from '../api/client'
-
+import { saveSessionFile } from '../utils/sessionFiles'
 const ACCEPT = '.pdf,image/png,image/jpeg'
 const SECONDARY = 'inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer'
 const ICON = 'rounded-lg p-1.5 hover:bg-white dark:hover:bg-slate-700 disabled:opacity-40 cursor-pointer'
@@ -340,6 +340,7 @@ export default function ManualEditorPage() {
         })
       }
       saveBlob(res.data, `redacted_${baseName(file.name)}.pdf`)
+      saveSessionFile(file.name, new Blob([res.data], { type: 'application/pdf' }))
     } catch {
       setError('Redaction failed. Make sure the Spring Boot backend is running on port 9090.')
     } finally {
